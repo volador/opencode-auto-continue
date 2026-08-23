@@ -104,6 +104,11 @@ export interface SessionState {
   pendingQuestion: boolean;
   questionAskedAt: number;
 
+  // === Step-Finish Reason & Truncation Tracking (message-handlers.ts, session-handlers.ts) ===
+  lastFinishReason: string;
+  possibleTruncation: boolean;
+  truncationDetectedAt: number;
+
 
   // === Concurrency Guard (recovery.ts) ===
   recoveryInProgress: boolean;
@@ -236,6 +241,11 @@ export function createSession(): SessionState {
     // Question Pending
     pendingQuestion: false,
     questionAskedAt: 0,
+
+    // Step-Finish Reason & Truncation Tracking
+    lastFinishReason: '',
+    possibleTruncation: false,
+    truncationDetectedAt: 0,
 
 
     // Concurrency Guard
