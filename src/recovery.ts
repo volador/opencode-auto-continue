@@ -103,6 +103,11 @@ export function createRecoveryModule(deps: RecoveryDeps) {
     if (s.aborting) return;
     if (s.recoveryInProgress) return;
     if (s.userCancelled) return;
+    // PATCH: 等待用户回答 question 弹窗期间禁止恢复，避免 abort 挂起的交互
+    if (s.pendingQuestion) {
+      log('question pending user answer, skipping recovery:', sessionId);
+      return;
+    }
     // FIX 3/11: Allow recovery if planning has been going on too long
     if (s.planning && Date.now() - s.planningStartedAt < config.planningTimeoutMs) {
       log('session is planning, skipping recovery (planning timeout not reached):', sessionId);

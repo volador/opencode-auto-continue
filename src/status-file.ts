@@ -177,6 +177,11 @@ export function createStatusFileModule(deps: StatusFileDeps) {
               sent: s.lastNudgeAt > 0 ? 1 : 0,
               lastNudgeAt: s.lastNudgeAt > 0 ? new Date(s.lastNudgeAt).toISOString() : null,
             },
+            // PATCH: fork 行为——question 弹窗挂起所有守护，状态文件需能看出会话为何暂停
+            question: {
+              pending: s.pendingQuestion,
+              askedAt: s.questionAskedAt > 0 ? new Date(s.questionAskedAt).toISOString() : null,
+            },
             todos: {
               hasOpenTodos: s.hasOpenTodos,
             },

@@ -53,6 +53,10 @@ export async function handleMessageUpdated(
       s.backoffAttempts = 0;
       s.lastNudgeAt = 0;
       s.lastContinueAt = 0;
+      if (s.pendingQuestion) {
+        s.pendingQuestion = false; // PATCH: 用户发新消息，解除 question 挂起
+        log('new user message submitted, clearing pendingQuestion:', sid);
+      }
       s.lastOutputAt = Date.now();
       s.lastToolExecutionAt = Date.now();
       nudge.resetNudge(sid);
@@ -126,6 +130,10 @@ export async function handleMessagePartUpdated(
     if (!isToolCallAsText) {
       updateProgress(s);
       sessionMonitor.touchSession(sid);
+      if (s.pendingQuestion) {
+        s.pendingQuestion = false; // PATCH: 用户已作答、模型恢复输出，解除挂起
+        log('real output resumed, clearing pendingQuestion:', sid);
+      }
       s.attempts = 0;
       s.userCancelled = false;
     }

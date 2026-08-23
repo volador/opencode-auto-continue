@@ -3362,8 +3362,9 @@ describe("test-fix loop", () => {
   });
 
   describe("question.asked auto-answer", () => {
-    it("should auto-answer with first option when autoAnswerQuestions is true", async () => {
+    it("should never auto-answer: mark question pending instead, even when autoAnswerQuestions is true", async () => {
       vi.useFakeTimers();
+      const statusFilePath = `/tmp/opencode-plugin-question-${Date.now()}.json`;
       const mockPost = vi.fn().mockResolvedValue({ data: {} });
       const mockHttpClient = { post: mockPost };
       const mockInput = {
@@ -3384,7 +3385,7 @@ describe("test-fix loop", () => {
         stallTimeoutMs: 5000,
         terminalTitleEnabled: false,
         terminalProgressEnabled: false,
-        statusFilePath: "",
+        statusFilePath,
         autoAnswerQuestions: true,
         autoAnswerSafeOnly: false,
       });
@@ -3403,11 +3404,19 @@ describe("test-fix loop", () => {
         }],
       } } });
 
-      expect(mockPost).toHaveBeenCalledWith({
-        url: "/question/req-123/reply",
-        headers: { "Content-Type": "application/json" },
-        body: { answers: [["Option A"]] },
-      });
+      // PATCH behavior: fork never replies on behalf of the user; guards suspend until user acts
+      expect(mockPost).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(500);
+      await flushPromises();
+
+      const status = JSON.parse(readFileSync(statusFilePath, "utf-8"));
+      expect(status.sessions.test.question.pending).toBe(true);
+
+      try {
+        unlinkSync(statusFilePath);
+      } catch {
+        // ignore cleanup errors
+      }
       vi.useRealTimers();
     });
 
@@ -3453,8 +3462,9 @@ describe("test-fix loop", () => {
       vi.useRealTimers();
     });
 
-    it("should handle multiple questions in one event", async () => {
+    it("should handle multiple questions in one event without replying", async () => {
       vi.useFakeTimers();
+      const statusFilePath = `/tmp/opencode-plugin-question-multi-${Date.now()}.json`;
       const mockPost = vi.fn().mockResolvedValue({ data: {} });
       const mockHttpClient = { post: mockPost };
       const mockInput = {
@@ -3475,7 +3485,7 @@ describe("test-fix loop", () => {
         stallTimeoutMs: 5000,
         terminalTitleEnabled: false,
         terminalProgressEnabled: false,
-        statusFilePath: "",
+        statusFilePath,
         autoAnswerQuestions: true,
         autoAnswerSafeOnly: false,
       });
@@ -3491,11 +3501,18 @@ describe("test-fix loop", () => {
         ],
       } } });
 
-      expect(mockPost).toHaveBeenCalledWith({
-        url: "/question/req-789/reply",
-        headers: { "Content-Type": "application/json" },
-        body: { answers: [["A1"], ["B1"]] },
-      });
+      expect(mockPost).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(500);
+      await flushPromises();
+
+      const status = JSON.parse(readFileSync(statusFilePath, "utf-8"));
+      expect(status.sessions.test.question.pending).toBe(true);
+
+      try {
+        unlinkSync(statusFilePath);
+      } catch {
+        // ignore cleanup errors
+      }
       vi.useRealTimers();
     });
 
@@ -3542,8 +3559,9 @@ describe("test-fix loop", () => {
       vi.useRealTimers();
     });
 
-    it("should auto-answer single-option questions when autoAnswerSafeOnly is true", async () => {
+    it("should not auto-answer single-option questions when autoAnswerSafeOnly is true", async () => {
       vi.useFakeTimers();
+      const statusFilePath = `/tmp/opencode-plugin-question-safe-${Date.now()}.json`;
       const mockPost = vi.fn().mockResolvedValue({ data: {} });
       const mockHttpClient = { post: mockPost };
       const mockInput = {
@@ -3564,7 +3582,7 @@ describe("test-fix loop", () => {
         stallTimeoutMs: 5000,
         terminalTitleEnabled: false,
         terminalProgressEnabled: false,
-        statusFilePath: "",
+        statusFilePath,
         autoAnswerQuestions: true,
         autoAnswerSafeOnly: true,
       });
@@ -3581,11 +3599,19 @@ describe("test-fix loop", () => {
         }],
       } } });
 
-      expect(mockPost).toHaveBeenCalledWith({
-        url: "/question/req-safe/reply",
-        headers: { "Content-Type": "application/json" },
-        body: { answers: [["OK"]] },
-      });
+      // PATCH behavior: even "safe" single-option questions wait for the user in this fork
+      expect(mockPost).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(500);
+      await flushPromises();
+
+      const status = JSON.parse(readFileSync(statusFilePath, "utf-8"));
+      expect(status.sessions.test.question.pending).toBe(true);
+
+      try {
+        unlinkSync(statusFilePath);
+      } catch {
+        // ignore cleanup errors
+      }
       vi.useRealTimers();
     });
   });

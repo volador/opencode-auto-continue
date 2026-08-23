@@ -100,6 +100,11 @@ export interface SessionState {
   hasOpenTodos: boolean;
   lastKnownTodos: Array<{ id: string; content?: string; title?: string; status: string }>;
 
+  // === Question Pending (question-handlers.ts, recovery.ts, session-monitor.ts) ===
+  pendingQuestion: boolean;
+  questionAskedAt: number;
+
+
   // === Concurrency Guard (recovery.ts) ===
   recoveryInProgress: boolean;
 
@@ -227,6 +232,11 @@ export function createSession(): SessionState {
     nudgePaused: false,
     hasOpenTodos: false,
     lastKnownTodos: [],
+
+    // Question Pending
+    pendingQuestion: false,
+    questionAskedAt: 0,
+
 
     // Concurrency Guard
     recoveryInProgress: false,

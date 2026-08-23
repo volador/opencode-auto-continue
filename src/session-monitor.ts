@@ -135,6 +135,8 @@ export function createSessionMonitor(deps: SessionMonitorDeps): SessionMonitor {
 
     if (currentBusyCount >= 1) {
       for (const [id, s] of sessions) {
+        // PATCH: 等待用户回答 question 弹窗的会话不算 stall，跳过扫描
+        if (s.pendingQuestion) continue;
         if (s.lastKnownStatus === 'busy' || s.lastKnownStatus === 'retry' || s.aborting || s.compacting) {
           if (s.aborting) continue;
           const timeSinceProgress = Date.now() - s.lastProgressAt;
