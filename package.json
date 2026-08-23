@@ -1,7 +1,7 @@
 {
-  "name": "@dracondev/opencode-auto-continue",
-  "version": "7.21.0",
-  "description": "Auto-continue stalled OpenCode sessions \u2014 stall recovery, todo nudging, review on completion, and AI-driven session analysis",
+  "name": "@voladors/opencode-auto-continue",
+  "version": "7.21.0-voladors.1",
+  "description": "Auto-continue stalled OpenCode sessions — stall recovery, todo nudging, review on completion, and AI-driven session analysis (volador fork: question popups wait for the user instead of auto-answering, natural-stop nudge suppression, truncation resume, directory-scoped status queries)",
   "keywords": [
     "opencode",
     "opencode-plugin",
@@ -13,14 +13,14 @@
     "continue"
   ],
   "license": "AGPL-3.0-only",
-  "author": "dracon",
-  "homepage": "https://github.com/DraconDev/opencode-auto-continue",
+  "author": "dracon (original), volador (fork maintainer)",
+  "homepage": "https://github.com/volador/opencode-auto-continue",
   "repository": {
     "type": "git",
-    "url": "https://github.com/DraconDev/opencode-auto-continue"
+    "url": "https://github.com/volador/opencode-auto-continue"
   },
   "bugs": {
-    "url": "https://github.com/DraconDev/opencode-auto-continue/issues"
+    "url": "https://github.com/volador/opencode-auto-continue/issues"
   },
   "engines": {
     "node": ">=18.0.0"
@@ -58,5 +58,8 @@
     "format": "prettier --write \"src/**/*.ts\" \"scripts/**/*.js\" \"*.md\"",
     "sync": "npm run build && node scripts/sync.js",
     "prepublishOnly": "npm run build"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

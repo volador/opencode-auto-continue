@@ -162,13 +162,11 @@ If you frequently hit token limits with large pastes (HTML, JSON, etc.), conside
 | `recoveryHistogramEnabled` | `true` | Track recovery time histogram (min/max/median) |
 | `stallPatternDetection` | `true` | Track which part types cause stalls |
 
-### Question Auto-Answer Options
+### Question Handling (volador fork)
 
-| Option | Default | Description |
-|--------|---------|-------------|
-| `autoAnswerQuestions` | `false` | Auto-answer AI multiple-choice questions with first (recommended) option |
+> **Fork behavior change:** this fork **never auto-answers** questions. `autoAnswerQuestions` / `autoAnswerSafeOnly` are accepted for config compatibility but are inert.
 
-When enabled, the plugin intercepts `question.asked` events and replies with the first option automatically. This prevents sessions from stalling when the AI asks follow-up questions. Uses OpenCode SDK internal `_client` property — no public API available in v1.
+When a `question.asked` event arrives, the plugin marks the session as having a pending question (`pendingQuestion`) and suspends stall recovery, nudge injection, and stall scanning until the user answers or the model resumes output. The session status file exposes `question.pending` so external tooling can see why a session is paused.
 
 ### Test-Driven Quality Gate
 
