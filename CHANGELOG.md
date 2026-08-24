@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.21.0-voladors.5] - 2026-08-24
+
+### Changed
+
+- **`autoCompact` is now a true master switch**: it gates ALL compaction layers — proactive, opportunistic, and hard (previously the opportunistic and hard layers ran regardless of the flag). The token-limit emergency recovery path is unaffected.
+- **Defaults flipped for zero-config use**: `autoCompact=false`, `terminalTitleEnabled=false`, `testOnIdle=false`. Installing the plugin with no options now gives pure stall-recovery/nudge/review behavior; set `autoCompact: true` to opt back into full 4-layer compaction.
+
+### Documentation
+
+- Documented previously missing options: `opportunisticCompactAfterRecovery`, `opportunisticCompactOnIdle`, `opportunisticCompactBeforeNudge`, `opportunisticCompactAfterReview`, `nudgeCompactThreshold`, `proactiveCompactAtPercent`.
+- Refreshed defaults tables and rewrote the Context Window section around compaction being opt-in.
+
 ## [7.21.0-voladors.4] - 2026-08-24
 
 ### Fixed
