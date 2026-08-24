@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Infinite review loop** (todo-poller): `reviewFired` was reset whenever the cooldown expired while todos stayed all-completed, re-firing the identical review every cycle. Now review re-arms only when the todo snapshot (`id:status` pairs) actually changes; a stable terminal state never re-fires.
+- **Question dialogs killed by stall recovery**: recovery now checks the server (`GET /question`) before aborting — a pending question for the session vetoes recovery entirely. The previous local-flag approach self-destructed because same-turn message parts cleared it within milliseconds. Nudge and review injections are also suspended while a question dialog is pending.
+- **Subagents aborted by the 90s-silence rule**: in-flight tool calls (long bash/test/build, blocking `task()` waits) are now tracked; silence while a tool is running is legitimate work and recovery is deferred up to `toolRunGraceMs` (default 10 min). Stall detection now also logs the reason for every abort (the old silent fall-through was undiagnosable).
+- **Zombie subagents**: sessions with a parent (`session.created.parentID`) are now owned by the parent — no stall timers, no recovery, no nudge, no review, no auto-revive. When a parent session ends, still-running children are aborted as orphans.
+- **Duplicate review burst**: `triggerReview` claims `reviewFired` synchronously before any await (single-flight), eliminating the concurrent 5-sends-in-one-ms race.
+- **Fabricated recovery context**: the "Recovery Context" hint is only injected when the tracked state is fresh (< 5 min); stale file-edit claims are no longer fabricated.
+- **Natural-stop quiet**: when a turn ends with finish reason `stop`, nudge and review are suppressed (`respectNaturalStop`, default on).
+
+### Added
+
+- `toolRunGraceMs` (default 600000) and `respectNaturalStop` (default true) config options.
+- Truncation auto-resume: turns ending with finish reason `length`/`unknown` (output cut off mid-turn) are resumed on idle with the short continue message.
+- `reviewOnComplete` now defaults to `false`.
+
 ## [7.19.20] - 2026-05-17
 
 ### Fixed
