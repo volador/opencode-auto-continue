@@ -124,11 +124,17 @@ Minimal configuration with sensible defaults:
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `autoCompact` | `true` | Enable proactive and opportunistic compaction |
+| `autoCompact` | `false` | **Master switch for ALL compaction layers** (proactive, opportunistic, hard). When `false`, no automatic compaction runs — token-limit error recovery still applies. Set to `true` to enable the full 4-layer protection. |
 | `compactCooldownMs` | `60000` | Min time between soft compactions |
 | `proactiveCompactAtTokens` | `80000` | Token threshold for proactive compaction |
+| `proactiveCompactAtPercent` | `50` | Percentage-of-context threshold for proactive compaction |
 | `opportunisticCompactAtTokens` | `60000` | Token threshold for opportunistic compaction |
-| `hardCompactAtTokens` | `100000` | Token threshold for mandatory blocking compaction |
+| `opportunisticCompactAfterRecovery` | `true` | Try opportunistic compaction right after a recovery continue |
+| `opportunisticCompactOnIdle` | `true` | Try opportunistic compaction when a session goes idle |
+| `opportunisticCompactBeforeNudge` | `true` | Try opportunistic compaction before sending a nudge |
+| `opportunisticCompactAfterReview` | `true` | Try opportunistic compaction after the review prompt fires |
+| `nudgeCompactThreshold` | `80000` | Only include compaction hints in nudges above this token count (0 disables) |
+| `hardCompactAtTokens` | `100000` | Token threshold for mandatory blocking compaction (`0` disables even when `autoCompact` is on) |
 | `hardCompactMaxWaitMs` | `30000` | Max wait for hard compaction before proceeding anyway |
 | `hardCompactBypassCooldown` | `true` | Hard compaction ignores cooldown |
 | `compactRetryDelayMs` | `3000` | Delay between compaction retries |
@@ -141,7 +147,7 @@ Minimal configuration with sensible defaults:
 
 ### Context Window
 
-The plugin handles **4-layer compaction**: opportunistic at 60k, proactive at 80k, hard at 100k, and emergency on token limit errors.
+Compaction is **opt-in** since `7.21.0-voladors.5`: set `autoCompact: true` to enable the 4-layer protection — opportunistic at 60k, proactive at 80k, hard at 100k, plus emergency handling on token limit errors. Without it, the plugin still recovers from token-limit errors via the emergency continue path.
 
 If you frequently hit token limits with large pastes (HTML, JSON, etc.), consider lowering your model's context window.
 
@@ -149,7 +155,7 @@ If you frequently hit token limits with large pastes (HTML, JSON, etc.), conside
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `terminalTitleEnabled` | `true` | Update terminal title with elapsed time |
+| `terminalTitleEnabled` | `false` | Update terminal title with elapsed time |
 | `terminalProgressEnabled` | `true` | OSC 9;4 terminal tab progress bar |
 | `showToasts` | `true` | Show toast notifications |
 
@@ -174,7 +180,7 @@ When a `question.asked` event arrives, the plugin marks the session as having a 
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `testOnIdle` | `true` | Auto-run `testCommands` when session goes idle; inject failures into nudge |
+| `testOnIdle` | `false` | Auto-run `testCommands` when session goes idle; inject failures into nudge |
 | `testCommands` | `["cargo test"]` | Shell commands to run for test verification (sequentially) |
 | `testCommandTimeoutMs` | `300000` | Per-command timeout in ms (5 minutes) |
 | `testCommandGates` | `{}` | Gate files for test commands (e.g., `{"cargo": "Cargo.toml"}`) — prevents running tests in non-project directories |

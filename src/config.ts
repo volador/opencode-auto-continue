@@ -181,9 +181,10 @@ export const DEFAULT_CONFIG: PluginConfig = {
   nudgeCooldownMs: 30000,
   todoMdPath: "",
   tokenLimitPatterns: ["context length", "maximum context length", "token count exceeds", "too many tokens", "payload too large", "token limit exceeded"],
-  terminalTitleEnabled: true,
+  terminalTitleEnabled: false,
   statusFileEnabled: true,
-  autoCompact: true,
+  // Master switch for ALL compaction layers (proactive/opportunistic/hard); false = token-limit recovery only.
+  autoCompact: false,
   maxSessionAgeMs: 7200000,
   proactiveCompactAtTokens: 80000,
   proactiveCompactAtPercent: 50,
@@ -267,7 +268,7 @@ export const DEFAULT_CONFIG: PluginConfig = {
   todoPollIntervalMs: 30000,
 
   // Test-Driven Quality Gate
-  testOnIdle: true,
+  testOnIdle: false,
   testCommands: [] as string[],
   testCommandTimeoutMs: 300000,
   testCommandGates: {

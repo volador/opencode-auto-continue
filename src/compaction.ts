@@ -193,6 +193,7 @@ export function createCompactionModule(deps: CompactionDeps) {
   }
 
   async function maybeOpportunisticCompact(sessionId: string, reason: string): Promise<boolean> {
+    if (!config.autoCompact) return false;
     const s = sessions.get(sessionId);
     if (!s) return false;
     if (s.compacting) { log(`[Compaction] OPPORTUNISTIC SKIP (${reason}) — already compacting`); return false; }
@@ -272,6 +273,7 @@ export function createCompactionModule(deps: CompactionDeps) {
   }
 
   async function maybeHardCompact(sessionId: string): Promise<boolean> {
+    if (!config.autoCompact) return false;
     const s = sessions.get(sessionId);
     if (!s) return false;
 

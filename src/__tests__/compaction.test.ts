@@ -428,6 +428,14 @@ describe("compaction module unit tests", () => {
       expect(result).toBe(false);
     });
 
+    it("returns false when autoCompact is disabled (master switch gates opportunistic layer too)", async () => {
+      sessions.set("test", createSessionState({ estimatedTokens: 60000 }));
+      module = createModule({ autoCompact: false });
+      const result = await module.maybeOpportunisticCompact("test", "post-recovery");
+      expect(result).toBe(false);
+      expect(mockSummarize).not.toHaveBeenCalled();
+    });
+
     it("returns false if session is already compacting", async () => {
       sessions.set("test", createSessionState({ estimatedTokens: 60000, compacting: true }));
       module = createModule();
@@ -552,19 +560,15 @@ describe("compaction module unit tests", () => {
       expect(result).toBe(false);
     });
 
-    it("fires regardless of autoCompact flag", async () => {
+    it("returns false when autoCompact is disabled (master switch gates hard layer too)", async () => {
       mockSummarize.mockResolvedValue({ data: {} });
 
       sessions.set("test", createSessionState({ estimatedTokens: 200000 }));
       module = createModule({ autoCompact: false, hardCompactAtTokens: 100000, compactReductionFactor: 0.4 });
 
-      const promise = module.maybeHardCompact("test");
-      await vi.advanceTimersByTimeAsync(1000);
-      await simulateCompacted(sessions, "test", { compactReductionFactor: 0.4 });
-
-      const result = await promise;
-      expect(result).toBe(true);
-      expect(mockSummarize).toHaveBeenCalled();
+      const result = await module.maybeHardCompact("test");
+      expect(result).toBe(false);
+      expect(mockSummarize).not.toHaveBeenCalled();
     });
 
     it("bypasses cooldown when hardCompactBypassCooldown is true", async () => {
