@@ -99,6 +99,14 @@ export interface PluginConfig {
   // Text-only stall detection (session outputting only text/reasoning, no tool execution)
   textOnlyStallTimeoutMs: number;
 
+  // Grace window for in-flight tools: while a tool call has not completed,
+  // silence is treated as legitimate work and recovery is deferred.
+  toolRunGraceMs: number;
+
+  // When a turn ends with finishReason "stop" (model finished normally and is
+  // waiting for user input), suppress nudge and review injections.
+  respectNaturalStop: boolean;
+
   // Tool loop detection (same tool called repeatedly without progress)
   toolLoopMaxRepeats: number;
   toolLoopWindowMs: number;
@@ -154,13 +162,13 @@ export const DEFAULT_CONFIG: PluginConfig = {
   abortPollMaxFailures: 3,
   debug: false,
   maxBackoffMs: 1800000,
-  shortContinueMessage: "Continue. Use the TodoWrite tool to create todo items for any untracked work before starting it.{todoMdInstruction}",
-  continueWithPlanMessage: "You were creating a plan. Finish the plan, **use the TodoWrite tool to create todos for each planned item**, then start executing the first one. Do not stop to ask for confirmation.{todoMdInstruction}",
-  continueMessage: "Continue from where you left off. Do not ask for permission — just proceed with the next step. For each task, write a test FIRST that defines the expected outcome, then implement the code to make it pass. Run your project's test command to verify after each implementation. If you discover new work, **use the TodoWrite tool to create a todo for it before starting**.{todoMdInstruction}",
-  continueWithTodosMessage: "Continue from where you left off. You have {pending} open task(s): {todoList}. Work through these tasks. **Write a test first for each task, then implement the code.** Run your project's test command to verify after each implementation. **You must use the TodoWrite tool to create todos for any new work you discover before starting it** — do not do untracked work. Do not ask for permission or confirmation.{todoMdInstruction}",
+  shortContinueMessage: "Resume your previous output immediately from the exact point where it was cut off. DO NOT repeat, restart, or regenerate anything already written — continue mid-sentence if necessary and complete the remaining work.{todoMdInstruction}",
+  continueWithPlanMessage: "You were creating a plan. Finish the plan from where you left off, **use the TodoWrite tool to create todos for each planned item**, then start executing the first one. Do not restart the plan — continue it. Do not stop to ask for confirmation.{todoMdInstruction}",
+  continueMessage: "Resume from the exact point where your last response was cut off. DO NOT repeat or restart any work already completed — continue it from the interruption point and finish the remaining steps. If you discover new work, create a todo for it before starting.{todoMdInstruction}",
+  continueWithTodosMessage: "Resume from where your last response was cut off. You have {pending} open task(s): {todoList}. Do NOT restart or redo completed tasks — continue from the interruption point and work through the remaining tasks. **You must create todos for any new work you discover before starting it** — do not do untracked work. Do not ask for permission or confirmation.{todoMdInstruction}",
   maxAttemptsMessage: "I've tried to continue several times but haven't seen progress. Please send a new message when you're ready to continue.",
   includeTodoContext: true,
-  reviewOnComplete: true,
+  reviewOnComplete: false,
   reviewMessage: "All tracked tasks are marked complete. Running final verification:\n\n{testOutput}\n\n## Review Instructions\nAnalyze the test output above:\n- **If tests failed**: **Use the TodoWrite tool to create fix-todos for EACH failure** (one per test name) before fixing.\n- **If tests passed**: Verify the scope is correct — did we only change what was asked? Are there new functions without corresponding tests?\n- **Check for warnings**: Build warnings, unused imports, dead code.\n\n**Use the TodoWrite tool to create fix-todos for any bugs or failures you find before fixing them.** Keep working until all tests are green. Do not stop until everything passes.{todoMdInstruction}",
   reviewWithoutTestsMessage: "All tracked tasks are marked complete. Review the changes for correctness and completeness. Verify the scope is correct — did we only change what was asked? Are there new functions without corresponding tests? Check for warnings, unused imports, and dead code.\n\n**Use the TodoWrite tool to create fix-todos for any issues or bugs you find before fixing them.** Keep working until everything is correct. Do not stop until everything passes.{todoMdInstruction}",
   reviewDebounceMs: 500,
@@ -235,6 +243,10 @@ export const DEFAULT_CONFIG: PluginConfig = {
   // Fires when session outputs text/reasoning but no tool execution for this duration.
   // Independent of busyStallTimeoutMs — the two checks run on different conditions.
   textOnlyStallTimeoutMs: 180000,
+
+  toolRunGraceMs: 600000,
+
+  respectNaturalStop: true,
 
   // Tool loop detection (same tool called repeatedly without progress)
   toolLoopMaxRepeats: 5,
@@ -357,6 +369,9 @@ export function validateConfigDetailed(config: PluginConfig): ConfigValidationRe
   if (normalized.planningTimeoutMs < 0) addError('planningTimeoutMs', `planningTimeoutMs must be >= 0, got ${normalized.planningTimeoutMs}`);
   if (normalized.busyStallTimeoutMs < 0) addError('busyStallTimeoutMs', `busyStallTimeoutMs must be >= 0, got ${normalized.busyStallTimeoutMs}`);
   if (normalized.textOnlyStallTimeoutMs < 0) addError('textOnlyStallTimeoutMs', `textOnlyStallTimeoutMs must be >= 0, got ${normalized.textOnlyStallTimeoutMs}`);
+  if (normalized.toolRunGraceMs < 0) addError('toolRunGraceMs', `toolRunGraceMs must be >= 0, got ${normalized.toolRunGraceMs}`);
+  if (typeof normalized.toolRunGraceMs !== 'number' || Number.isNaN(normalized.toolRunGraceMs)) addError('toolRunGraceMs', `toolRunGraceMs must be a number, got ${typeof normalized.toolRunGraceMs}`);
+  if (typeof normalized.respectNaturalStop !== 'boolean') addError('respectNaturalStop', `respectNaturalStop must be a boolean, got ${typeof normalized.respectNaturalStop}`);
   // Stall timeout relationships are NOT enforced because the detection mechanisms
   // are independent: the general stall timer (scheduleRecovery) is a fallback for
   // when session.status(busy) events stop entirely; busy-but-dead runs on every

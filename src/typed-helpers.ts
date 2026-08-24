@@ -121,12 +121,41 @@ export function hasDollarMethod(input: TypedPluginInput): boolean {
  * The _client property is internal to the OpenCode SDK.
  * Returns undefined if unavailable.
  */
-export function getHttpClient(input: TypedPluginInput): { post(opts: { url: string; headers?: Record<string, string>; body: unknown }): Promise<unknown> } | undefined {
+export function getHttpClient(input: TypedPluginInput): {
+  get(opts: { url: string; headers?: Record<string, string> }): Promise<unknown>;
+  post(opts: { url: string; headers?: Record<string, string>; body: unknown }): Promise<unknown>;
+} | undefined {
   // Cast through unknown to access the internal _client property
   const client = (input.client as unknown as Record<string, unknown>)._client as
-    | { post(opts: { url: string; headers?: Record<string, string>; body: unknown }): Promise<unknown> }
+    | {
+        get(opts: { url: string; headers?: Record<string, string> }): Promise<unknown>;
+        post(opts: { url: string; headers?: Record<string, string>; body: unknown }): Promise<unknown>;
+      }
     | undefined;
   return client;
+}
+
+// ─── Pending-question check (shared by recovery/nudge/review) ─────────────────
+
+/**
+ * Server-truth check: does this session have an unanswered question dialog?
+ * A pending question means the model is legitimately waiting for user input,
+ * which must never be treated as a stall or be interrupted. Local flags are
+ * racy (same-turn parts stream milliseconds after question.asked), so we ask
+ * the opencode server directly via GET /question.
+ * Fail-open: on query error, returns false so recovery is never disabled.
+ */
+export async function sessionHasPendingQuestion(sessionId: string, input: TypedPluginInput): Promise<boolean> {
+  try {
+    const httpClient = getHttpClient(input);
+    if (!httpClient) return false;
+    const resp = (await httpClient.get({ url: "/question" })) as { data?: unknown } | undefined;
+    const list = resp?.data;
+    if (!Array.isArray(list)) return false;
+    return list.some((q) => (q as { sessionID?: string })?.sessionID === sessionId);
+  } catch {
+    return false;
+  }
 }
 
 // ─── Prompt guard log helper ──────────────────────────────────────────────────

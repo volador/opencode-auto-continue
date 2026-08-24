@@ -123,6 +123,22 @@ export interface SessionState {
   reviewRetryTimer: ReturnType<typeof setTimeout> | null;
   lastReviewAt: number;
   reviewCount: number;
+  // Invariant: review may only re-arm when this snapshot changes.
+  // Resetting on cooldown expiry alone caused an infinite review loop.
+  lastReviewTodoSnapshot: string;
+
+  // === Tool-in-flight tracking (recovery.ts) ===
+  // part.id -> first-seen timestamp of tools whose completion event has not
+  // arrived yet. Non-empty means silence is legitimate work, not a stall.
+  activeTools: Record<string, number>;
+  lastToolEventAt: number;
+
+  // === Turn finish reason (nudge/review suppression) ===
+  lastFinishReason: string;
+
+  // === Truncation auto-resume (possibleTruncation set on length/unknown finish) ===
+  possibleTruncation: boolean;
+  truncationDetectedAt: number;
 
   // === Message Tracking (index.ts) ===
   lastUserMessageId: string;
@@ -251,6 +267,18 @@ export function createSession(): SessionState {
     reviewRetryTimer: null,
     lastReviewAt: 0,
     reviewCount: 0,
+    lastReviewTodoSnapshot: '',
+
+    // Tool-in-flight tracking
+    activeTools: {},
+    lastToolEventAt: 0,
+
+    // Turn finish reason
+    lastFinishReason: '',
+
+    // Truncation auto-resume
+    possibleTruncation: false,
+    truncationDetectedAt: 0,
 
     // Message Tracking
     lastUserMessageId: '',
