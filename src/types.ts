@@ -141,7 +141,6 @@ export interface PartInfo {
   mime?: string;
   prompt?: string;
   description?: string;
-  reason?: string;
   cost?: number;
   tokens?: {
     input?: number;
