@@ -60,7 +60,7 @@ export async function handleEvent(ctx: HandlerContext, event: PluginEvent): Prom
     if (type === "session.error") {
       await handleSessionError(ctx, sid, event);
     } else if (type === "session.created") {
-      await handleSessionCreated(ctx, sid);
+      await handleSessionCreated(ctx, sid, event);
     } else if (type === "session.updated") {
       handleSessionUpdated(ctx, sid);
     } else if (type === "session.diff") {

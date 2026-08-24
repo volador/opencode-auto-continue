@@ -527,7 +527,7 @@ describe("todo-poller", () => {
       expect(s.reviewFired).toBe(false);
     });
 
-    it("should reset reviewFired when all todos complete after cooldown expires", () => {
+    it("should reset reviewFired when a new todo round completes after a previous review (snapshot change)", () => {
       vi.useFakeTimers();
       const deps = makeDeps({ reviewCooldownMs: 60000 });
       const s = createSession();
@@ -547,7 +547,7 @@ describe("todo-poller", () => {
       // Advance past cooldown
       vi.advanceTimersByTime(60000);
 
-      // All todos complete — reviewFired should be reset so review can fire
+      // All todos complete
       poller.processTodos("test", [
         { id: "t1", content: "Done", status: "completed" },
         { id: "t2", content: "Fixed", status: "completed" },
@@ -558,20 +558,51 @@ describe("todo-poller", () => {
       vi.useRealTimers();
     });
 
-    it("should NOT reset reviewFired when all completed and cooldown still active", () => {
+    it("should NOT re-arm review when terminal state unchanged, even long after cooldown (infinite-loop regression)", () => {
+      vi.useFakeTimers();
       const deps = makeDeps({ reviewCooldownMs: 60000 });
       const s = createSession();
       s.reviewFired = true;
-      s.lastReviewAt = Date.now() - 10000;
+      s.lastReviewAt = Date.now() - 70000;
+      s.lastReviewTodoSnapshot = "t1:completed";
       deps.sessions.set("test", s);
+      const completed = [{ id: "t1", content: "Done", status: "completed" }];
 
       const poller = createTodoPoller(deps);
-      poller.processTodos("test", [
-        { id: "t1", content: "Done", status: "completed" },
-      ]);
+      for (let i = 0; i < 20; i++) {
+        vi.advanceTimersByTime(60000);
+        poller.processTodos("test", completed);
+      }
 
       expect(s.reviewFired).toBe(true);
       expect(s.reviewDebounceTimer).toBeNull();
+
+      vi.useRealTimers();
+    });
+
+    it("should trigger review exactly once across repeated polls of a stable terminal state (end-to-end regression)", async () => {
+      vi.useFakeTimers();
+      const deps = makeDeps();
+      const s = createSession();
+      deps.sessions.set("test", s);
+      const completed = [{ id: "t1", content: "Task", status: "completed" }];
+      deps.mockTodo.mockResolvedValue({ data: completed, error: undefined });
+
+      const poller = createTodoPoller(deps);
+      await poller.pollAndProcess("test");
+      await vi.advanceTimersByTimeAsync(500);
+      expect(deps.triggerReview).toHaveBeenCalledTimes(1);
+
+      // Simulate successful send, then poll every minute for 20 minutes
+      s.reviewFired = true;
+      for (let i = 0; i < 20; i++) {
+        await vi.advanceTimersByTimeAsync(60000);
+        await poller.pollAndProcess("test");
+      }
+
+      expect(deps.triggerReview).toHaveBeenCalledTimes(1);
+
+      vi.useRealTimers();
     });
 
     describe("review compaction deferral", () => {

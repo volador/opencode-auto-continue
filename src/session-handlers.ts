@@ -24,11 +24,17 @@ const DANGEROUS_CMD_FALLBACK_MS = 30000;
 
 // ─── session.created ───────────────────────────────────────────────────────────
 
-export async function handleSessionCreated(ctx: HandlerContext, sid: string): Promise<void> {
+export async function handleSessionCreated(ctx: HandlerContext, sid: string, e?: PluginEvent): Promise<void> {
   const { config, sessions, log, getSession, sessionMonitor, writeStatusFile, input, isDisposed } = ctx;
   log('session.created:', sid);
   const s = getSession(sid);
   await ctx.refreshRealTokens(sid);
+  // E/1a: wire parent→child so recovery/nudge/review can tell subagents apart
+  // from main sessions (subagents are the parent's responsibility, not ours).
+  const parentId = (e?.properties as Record<string, unknown> | undefined)?.parentID;
+  if (typeof parentId === "string" && parentId) {
+    sessionMonitor.trackParentChild(parentId, sid);
+  }
   sessionMonitor.touchSession(sid);
 
   // Schedule delayed fallback for dangerous command policy injection.
@@ -365,6 +371,20 @@ export async function handleSessionIdle(ctx: HandlerContext, sid: string): Promi
   const s = getSession(sid);
   clearTimer(sid);
 
+  // Truncation auto-resume: finish reason length/unknown means output was cut
+  // off mid-turn — resume it on idle instead of treating it as a natural stop.
+  if (s.possibleTruncation && !s.aborting && !s.userCancelled) {
+    const sinceDetect = Date.now() - (s.truncationDetectedAt || 0);
+    log('idle after possible truncation, sending continue to resume output:', sid, 'sinceDetect(ms)=', sinceDetect);
+    s.possibleTruncation = false;
+    s.needsContinue = true;
+    s.continueMessageText = config.shortContinueMessage;
+    await review.sendContinue(sid);
+    writeStatusFile(sid);
+    await ctx.refreshRealTokens(sid);
+    return;
+  }
+
   if (s.needsContinue) {
     if (s.aborting) {
       log('session.idle while recovery is finalizing, scheduling delayed continue fallback for:', sid);
@@ -480,8 +500,19 @@ export function handleSessionCompacted(ctx: HandlerContext, sid: string): void {
 // ─── session.ended / session.deleted ───────────────────────────────────────────
 
 export function handleSessionEnded(ctx: HandlerContext, sid: string, type: string): void {
-  const { log, nudge, resetSession, writeStatusFile } = ctx;
+  const { log, sessions, nudge, resetSession, writeStatusFile, sessionMonitor, input } = ctx;
   log('stale event:', type, sid);
+  // E/1c: parent ended — abort any children still running (orphans). Nobody
+  // will integrate their work, so let them stop instead of burning tokens.
+  for (const childId of sessionMonitor.getChildren(sid)) {
+    if (sessions.has(childId)) {
+      log('parent ended, aborting orphan child:', childId);
+      input.client.session.abort({
+        path: { id: childId },
+        query: { directory: input.directory || "" },
+      }).catch(() => {});
+    }
+  }
   nudge.cancelNudge(sid);
   resetSession(sid);
   writeStatusFile(sid);

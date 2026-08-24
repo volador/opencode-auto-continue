@@ -132,6 +132,10 @@ export interface PartInfo {
   synthetic?: boolean;
   name?: string;
   toolName?: string;
+  /** Finish reason on step-finish parts ("stop" | "tool-calls" | "length" | "unknown") */
+  reason?: string;
+  /** Tool execution state (runtime passthrough from SDK: pending | running | completed | error) */
+  state?: { status?: string } | string;
   input?: unknown;
   url?: string;
   mime?: string;

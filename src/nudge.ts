@@ -1,7 +1,7 @@
 import type { PluginConfig } from "./config.js";
 import type { SessionState } from "./session-state.js";
 import { formatMessage, shouldBlockPrompt, todoMdInstruction } from "./shared.js";
-import { createPromptGuardLogger, safeUnref, getErrorName, getResponseError, isMessageAbortedError } from "./typed-helpers.js";
+import { createPromptGuardLogger, safeUnref, getErrorName, getResponseError, isMessageAbortedError, sessionHasPendingQuestion } from "./typed-helpers.js";
 import type { TypedPluginInput } from "./types.js";
 import type { TestRunner } from "./test-runner.js";
 import type { TodoMdReader } from "./todo-md-reader.js";
@@ -10,11 +10,13 @@ export interface NudgeDeps {
   config: Pick<PluginConfig, 
     "nudgeEnabled" | "nudgeOnNaturalStop" | "nudgeIdleDelayMs" | "nudgeMaxSubmits" | 
     "nudgeMessage" | "nudgeCooldownMs" | "includeTodoContext" | 
-    "showToasts" | "todoMdPath">;
+    "showToasts" | "todoMdPath" | "respectNaturalStop">;
   sessions: Map<string, SessionState>;
   log: (...args: unknown[]) => void;
   isDisposed: () => boolean;
   input: TypedPluginInput;
+  /** True when the session is a subagent — the parent owns it, never nudge. */
+  isSubagent?: (sessionId: string) => boolean;
   maybeHardCompact?: (sessionId: string) => Promise<boolean>;
   testRunner?: TestRunner;
   todoMdReader?: TodoMdReader;
@@ -100,6 +102,25 @@ export function createNudgeModule(deps: NudgeDeps) {
 
     if (!config.nudgeEnabled) {
       log("nudge disabled, skip");
+      return;
+    }
+
+    // E/1b: subagents are owned by their parent — never nudge them.
+    if (deps.isSubagent?.(sessionId)) {
+      log("nudge skipped - subagent session, parent owns it:", sessionId);
+      return;
+    }
+
+    // FIX D: a natural "stop" means the model finished its turn normally and
+    // is waiting for user input — nudging here would talk over the user.
+    if (config.respectNaturalStop && s.lastFinishReason === "stop") {
+      log("nudge skipped - turn finished naturally, waiting for user:", sessionId);
+      return;
+    }
+
+    // Question pending = user is actively deciding — don't talk over the popup.
+    if (await sessionHasPendingQuestion(sessionId, input)) {
+      log("nudge skipped - question dialog pending, waiting for user answer:", sessionId);
       return;
     }
 

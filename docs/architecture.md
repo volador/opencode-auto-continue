@@ -247,13 +247,13 @@ AI receives review prompt
 
 The default review message asks the AI to run tests and verify everything passes. The AI may create new fix todos if it finds failures.
 
-**Note**: Review can fire multiple times per session. After a review fires and the AI creates new pending todos, the todo poller's `processTodos()` resets `reviewFired = false` when the `reviewCooldownMs` has elapsed, enabling another review cycle. If the AI completes all todos without creating new ones, review fires once and stays done. Additionally, if all todos complete while `reviewFired` is still set (e.g., from a previous cycle), the stale flag is reset after cooldown expires, ensuring reviews fire reliably in multi-cycle scenarios.
+**Note**: Review re-arms only when the todo state actually changes. The todo poller records a snapshot (`id:status` pairs) whenever a review fires; `reviewFired` is only reset when a later poll sees a different snapshot (i.e., a new round of work). "All completed" is a terminal state that persists forever, so a stable terminal state never re-fires review — this prevents the infinite review loop. A new pending todo after review re-arms the flag once the `reviewCooldownMs` has elapsed, enabling multi-cycle workflows.
 
 **Config**:
 ```json
 {
   "reviewMessage": "All tasks have been completed. Please run the test suite...",
-  "reviewOnComplete": true
+  "reviewOnComplete": false
 }
 ```
 

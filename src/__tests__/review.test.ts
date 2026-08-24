@@ -458,6 +458,60 @@ describe("review module", () => {
       expect(s.reviewFired).toBe(false);
     });
 
+    it("skips review when the last turn finished naturally (respectNaturalStop)", async () => {
+      const deps = makeDeps();
+      const s = createSession();
+      s.lastFinishReason = "stop";
+      deps.sessions.set("test", s);
+
+      const { triggerReview } = createReviewModule(deps);
+      await triggerReview("test");
+
+      expect(deps.input.client.session.prompt).not.toHaveBeenCalled();
+      expect(s.reviewFired).toBe(false);
+    });
+
+    it("single-flight: concurrent triggerReview calls send exactly one prompt", async () => {
+      const deps = makeDeps();
+      const s = createSession();
+      deps.sessions.set("test", s);
+
+      const { triggerReview } = createReviewModule(deps);
+      await Promise.all([triggerReview("test"), triggerReview("test"), triggerReview("test")]);
+
+      expect(deps.input.client.session.prompt).toHaveBeenCalledTimes(1);
+    });
+
+    it("skips review for subagent sessions", async () => {
+      const deps = makeDeps();
+      deps.isSubagent = () => true;
+      const s = createSession();
+      deps.sessions.set("test", s);
+
+      const { triggerReview } = createReviewModule(deps);
+      await triggerReview("test");
+
+      expect(deps.input.client.session.prompt).not.toHaveBeenCalled();
+      expect(s.reviewFired).toBe(false);
+    });
+
+    it("skips review when a question dialog is pending", async () => {
+      const deps = makeDeps();
+      (deps.input.client as any)._client = {
+        get: vi.fn().mockResolvedValue({ data: [{ id: "q1", sessionID: "test", questions: [], tool: null }] }),
+      };
+      const s = createSession();
+      deps.sessions.set("test", s);
+
+      const { triggerReview } = createReviewModule(deps);
+      await triggerReview("test");
+
+      expect(deps.input.client.session.prompt).not.toHaveBeenCalled();
+      // Claim happens before the pending-question check, so the skip still
+      // counts as one attempt — the poller stays quiet while the dialog is open.
+      expect(s.reviewFired).toBe(true);
+    });
+
     it("blocks duplicate review via prompt guard", async () => {
       const deps = makeDeps();
       const recentMessages = [
@@ -529,6 +583,7 @@ function makeDeps(overrides?: Partial<ReviewDeps>): ReviewDeps {
       showToasts: false,
       shortContinueMessage: "Continue.",
       reviewCooldownMs: 60000,
+      respectNaturalStop: true,
       todoMdPath: "",
     },
     sessions: new Map(),

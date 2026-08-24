@@ -1,6 +1,6 @@
 import type { PluginConfig } from "./config.js";
 import type { SessionState } from "./session-state.js";
-import { getMessageRole, getMessageParts } from "./typed-helpers.js";
+import { getMessageRole, getMessageParts, getErrorName, sessionHasPendingQuestion as sharedSessionHasPendingQuestion } from "./typed-helpers.js";
 import { formatMessage, shouldBlockPrompt, containsToolCallAsText, todoMdInstruction } from "./shared.js";
 import type { TypedPluginInput } from "./types.js";
 
@@ -16,6 +16,8 @@ export interface RecoveryDeps {
   sendContinue?: (sessionId: string) => Promise<void>;
   maybeHardCompact?: (sessionId: string) => Promise<boolean>;
   forceCompact?: (sessionId: string) => Promise<boolean>;
+  /** True when the session is a subagent — recovery must not touch it. */
+  isSubagent?: (sessionId: string) => boolean;
 }
 
 const TOOL_TEXT_RECOVERY_PROMPT =
@@ -95,10 +97,30 @@ export function createRecoveryModule(deps: RecoveryDeps) {
     }
   }
 
+  // Regression guard: pending question = model legitimately waiting for user
+  // input. Must be checked against the server (GET /question) — the previous
+  // local-flag patch self-destructed because same-turn parts stream in
+  // milliseconds after question.asked and cleared the flag.
+  async function sessionHasPendingQuestion(sessionId: string): Promise<boolean> {
+    try {
+      return await sharedSessionHasPendingQuestion(sessionId, input);
+    } catch (e) {
+      // Fail-open: a transient query error must not permanently disable stall recovery.
+      log('pending question check failed, assuming none:', sessionId, getErrorName(e));
+      return false;
+    }
+  }
+
   async function recover(sessionId: string) {
     if (isDisposed()) return;
     const s = sessions.get(sessionId);
     if (!s) return;
+
+    // E/1b: subagents are the parent's responsibility — never recover them.
+    if (deps.isSubagent?.(sessionId)) {
+      log('subagent session, skipping recovery:', sessionId);
+      return;
+    }
 
     if (s.aborting) return;
     if (s.recoveryInProgress) return;
@@ -119,6 +141,12 @@ export function createRecoveryModule(deps: RecoveryDeps) {
     if (s.planning) { s.planning = false; s.planBuffer = ''; }
     if (s.compacting) return;
     if (s.hardCompactionInProgress) return;
+
+    // One-vote veto: never abort/compact while the user has an unanswered question.
+    if (await sessionHasPendingQuestion(sessionId)) {
+      log('pending question on server, skipping recovery:', sessionId);
+      return;
+    }
 
     s.recoveryInProgress = true;
 
@@ -184,27 +212,51 @@ export function createRecoveryModule(deps: RecoveryDeps) {
       }
 
       const currentTime = Date.now();
+      const timeSinceProgress = currentTime - s.lastProgressAt;
+      const timeSinceOutput = currentTime - s.lastOutputAt;
+      const timeSinceToolExec = currentTime - s.lastToolExecutionAt;
 
-      // Check normal stall timeout (no progress at all)
-      if (currentTime - s.lastProgressAt < config.stallTimeoutMs) {
-        // Check busy-but-dead: session has "progress" pings but no actual output
-        const timeSinceOutput = currentTime - s.lastOutputAt;
-        if (timeSinceOutput < config.busyStallTimeoutMs) {
-          // Check text-only stall: session outputting text but no tool execution
-          const timeSinceToolExecution = currentTime - s.lastToolExecutionAt;
-          if (config.textOnlyStallTimeoutMs > 0 && timeSinceToolExecution > config.textOnlyStallTimeoutMs) {
-            log('text-only stall in recover(): no tool execution for', timeSinceToolExecution, 'ms');
-            // Fall through to recovery — tool-text detection will confirm
-          } else {
-            s.aborting = false;
-            const remaining = config.stallTimeoutMs - (currentTime - s.lastProgressAt);
-            scheduleRecovery(sessionId, Math.max(remaining, 100));
-            return;
-          }
-        } else {
-          log('busy-but-dead detected: last progress recent but no actual output for', timeSinceOutput, 'ms');
+      const textOnlyStall =
+        config.textOnlyStallTimeoutMs > 0 &&
+        timeSinceToolExec > config.textOnlyStallTimeoutMs &&
+        timeSinceOutput <= config.busyStallTimeoutMs;
+
+      const looksStalled =
+        timeSinceProgress >= config.stallTimeoutMs ||
+        timeSinceOutput >= config.busyStallTimeoutMs ||
+        textOnlyStall;
+
+      if (!looksStalled) {
+        s.aborting = false;
+        scheduleRecovery(sessionId, Math.max(config.stallTimeoutMs - timeSinceProgress, 100));
+        return;
+      }
+
+      // Always log WHY we consider this session stalled (the old silent
+      // fall-through made incidents impossible to diagnose).
+      if (textOnlyStall) {
+        log('text-only stall in recover(): no tool execution for', timeSinceToolExec, 'ms');
+      } else if (timeSinceProgress >= config.stallTimeoutMs) {
+        log('stall detected: no progress events for', timeSinceProgress, 'ms');
+      } else {
+        log('busy-but-dead detected: no actual output for', timeSinceOutput, 'ms');
+      }
+
+      // FIX A: an in-flight tool call means the model is legitimately waiting
+      // on work (long bash/test/build/subagent). Defer instead of aborting
+      // mid-execution; only give up after toolRunGraceMs.
+      const activeIds = Object.keys(s.activeTools ?? {});
+      if (activeIds.length > 0) {
+        const oldestStart = Math.min(...activeIds.map((id) => s.activeTools[id]));
+        const runningFor = currentTime - oldestStart;
+        if (runningFor < config.toolRunGraceMs) {
+          s.aborting = false;
+          log('tools in flight (', activeIds.length, 'running', runningFor, 'ms), deferring recovery:', sessionId);
+          writeStatusFile(sessionId);
+          scheduleRecovery(sessionId, Math.min(config.toolRunGraceMs - runningFor, config.stallTimeoutMs));
+          return;
         }
-        // Fall through to recovery despite recent progress ping
+        log('tools in flight but exceeded grace period (', runningFor, 'ms), proceeding with recovery:', sessionId);
       }
 
       // Check if the model output tool calls as raw text (XML in reasoning)
@@ -348,12 +400,15 @@ export function createRecoveryModule(deps: RecoveryDeps) {
         messageText = formatMessage(config.continueMessage, templateVars);
       }
 
-      // Build recovery intent context from tracked state
+      // Build recovery intent context from tracked state.
+      // FIX C: only include FRESH state — stale summaries fabricated false
+      // claims like "you were last: edited X.php" for files touched long ago.
+      const RECOVERY_CONTEXT_FRESH_MS = 300000;
       let intentHint = '';
-      if (s.lastToolSummary) {
+      if (s.lastToolSummary && currentTime - s.lastToolExecutionAt < RECOVERY_CONTEXT_FRESH_MS) {
         intentHint = `You were last: ${s.lastToolSummary}. `;
       }
-      if (s.lastFileEdited) {
+      if (s.lastFileEdited && currentTime - s.lastToolExecutionAt < RECOVERY_CONTEXT_FRESH_MS) {
         const fileName = s.lastFileEdited.split('/').pop() || s.lastFileEdited;
         intentHint += `File: ${fileName}. `;
       }

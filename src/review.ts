@@ -1,21 +1,23 @@
 import type { PluginConfig } from "./config.js";
 import type { SessionState } from "./session-state.js";
 import { formatMessage, shouldBlockPrompt, todoMdInstruction } from "./shared.js";
-import { safeUnref } from "./typed-helpers.js";
+import { safeUnref, sessionHasPendingQuestion } from "./typed-helpers.js";
 import type { TypedPluginInput } from "./types.js";
 import type { TestRunner } from "./test-runner.js";
 
 export interface ReviewDeps {
-  config: Pick<PluginConfig, "reviewMessage" | "reviewWithoutTestsMessage" | "showToasts" | "shortContinueMessage" | "reviewCooldownMs" | "todoMdPath">;
+  config: Pick<PluginConfig, "reviewMessage" | "reviewWithoutTestsMessage" | "showToasts" | "shortContinueMessage" | "reviewCooldownMs" | "todoMdPath" | "respectNaturalStop">;
   sessions: Map<string, SessionState>;
   log: (...args: unknown[]) => void;
   input: TypedPluginInput;
   isDisposed: () => boolean;
   writeStatusFile: (sessionId: string) => void;
-  isTokenLimitError: (error: any) => boolean;
+  isTokenLimitError: (e: unknown) => boolean;
   forceCompact: (sessionId: string) => Promise<boolean>;
   maybeHardCompact?: (sessionId: string) => Promise<boolean>;
   testRunner?: TestRunner;
+  /** True when the session is a subagent — the parent owns it, never review. */
+  isSubagent?: (sessionId: string) => boolean;
 }
 
 /**
@@ -31,6 +33,12 @@ export function createReviewModule(deps: ReviewDeps) {
     if (isDisposed()) return;
     const s = sessions.get(sessionId);
     if (!s || s.reviewFired) return;
+
+    // E/1b: subagents are owned by their parent — never review them.
+    if (deps.isSubagent?.(sessionId)) {
+      log('review skipped - subagent session, parent owns it:', sessionId);
+      return;
+    }
 
     if (s.compacting || s.hardCompactionInProgress) {
       log('review deferred — compaction in progress, scheduling retry:', sessionId);
@@ -54,6 +62,27 @@ export function createReviewModule(deps: ReviewDeps) {
     const now = Date.now();
     if (s.lastReviewAt > 0 && (now - s.lastReviewAt) < config.reviewCooldownMs) {
       log('review cooldown active, skipping:', sessionId, 'elapsed:', now - s.lastReviewAt, 'ms, cooldown:', config.reviewCooldownMs, 'ms');
+      return;
+    }
+
+    // FIX D: natural "stop" means the model finished normally and awaits the
+    // user — a review prompt here would talk over them.
+    if (config.respectNaturalStop && s.lastFinishReason === "stop") {
+      log('review skipped - turn finished naturally, waiting for user:', sessionId);
+      return;
+    }
+
+    // FIX B: single-flight claim BEFORE any await. The old set-after-send
+    // allowed concurrent callers to all read reviewFired=false and fire
+    // duplicate reviews in the same tick (observed: 5 sends in one ms).
+    s.reviewFired = true;
+    s.lastReviewAt = Date.now();
+
+    // Question pending = user is actively deciding — don't talk over the popup.
+    // Checked after the claim so a skip still counts as one attempt (the poller
+    // sees reviewFired and stays quiet until the question is resolved).
+    if (await sessionHasPendingQuestion(sessionId, input)) {
+      log('review skipped - question dialog pending, waiting for user answer:', sessionId);
       return;
     }
 
@@ -148,9 +177,6 @@ export function createReviewModule(deps: ReviewDeps) {
         },
       });
 
-      // FIX 9: Only mark as fired after successful send
-      s.reviewFired = true;
-      s.lastReviewAt = Date.now();
       s.reviewCount++;
       log('review sent successfully (count:', s.reviewCount, ')');
     } catch (e: any) {

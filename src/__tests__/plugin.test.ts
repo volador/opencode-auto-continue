@@ -377,6 +377,64 @@ describe("opencode-auto-continue", () => {
       vi.useRealTimers();
     });
 
+    it("should auto-resume output when the turn was truncated (reason=length)", async () => {
+      vi.useFakeTimers();
+      mockStatus.mockResolvedValue({ data: { "test": { type: "idle" } }, error: undefined });
+      mockPrompt.mockResolvedValue({ data: {}, error: undefined });
+      const plugin = await createPlugin({ client: mockClient }, {
+        nudgeEnabled: false,
+        terminalTitleEnabled: false,
+        statusFilePath: ""
+      });
+
+      await plugin.event({ event: { type: "session.created", properties: { sessionID: "test" } } });
+      await plugin.event({ event: { type: "session.status", properties: { sessionID: "test", status: { type: "busy" } } } });
+      await plugin.event({ event: { type: "message.part.updated", properties: {
+        sessionID: "test",
+        messageID: "msg1",
+        part: { id: "p1", type: "step-finish", sessionID: "test", messageID: "msg1", reason: "length" },
+      }}});
+
+      await plugin.event({ event: { type: "session.idle", properties: { sessionID: "test" } } });
+
+      expect(mockPrompt).toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it("should NOT abort a subagent session (parent owns it)", async () => {
+      vi.useFakeTimers();
+      mockStatus.mockResolvedValue({ data: { "test": { type: "busy" } }, error: undefined });
+      const plugin = await createPlugin({ client: mockClient }, {
+        stallTimeoutMs: 100,
+        waitAfterAbortMs: 20,
+        autoCompact: false,
+        terminalTitleEnabled: false,
+        statusFilePath: ""
+      });
+
+      await plugin.event({ event: { type: "session.created", properties: { sessionID: "test", parentID: "parent-1" } } });
+      await plugin.event({ event: { type: "session.status", properties: { sessionID: "test", status: { type: "busy" } } } });
+
+      await vi.advanceTimersByTimeAsync(10000);
+
+      expect(mockAbort).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it("aborts orphan children when the parent session ends", async () => {
+      const plugin = await createPlugin({ client: mockClient }, {
+        terminalTitleEnabled: false,
+        statusFilePath: ""
+      });
+
+      await plugin.event({ event: { type: "session.created", properties: { sessionID: "parent-1" } } });
+      await plugin.event({ event: { type: "session.created", properties: { sessionID: "child-1", parentID: "parent-1" } } });
+
+      await plugin.event({ event: { type: "session.ended", properties: { sessionID: "parent-1" } } });
+
+      expect(mockAbort).toHaveBeenCalledWith(expect.objectContaining({ path: { id: "child-1" } }));
+    });
+
     it("should NOT trigger nudge on session.idle if no pending todos", async () => {
       vi.useFakeTimers();
       mockStatus.mockResolvedValue({ data: { "test": { type: "idle" } }, error: undefined });
@@ -2357,6 +2415,13 @@ describe("opencode-auto-continue", () => {
         part: { id: "part2", type: "tool", sessionID: "test", messageID: "msg1" }
       }}});
 
+      // Tool completes — no in-flight tool remains, stall detection resumes
+      await plugin.event({ event: { type: "message.part.updated", properties: {
+        sessionID: "test",
+        messageID: "msg1",
+        part: { id: "part2", type: "tool", sessionID: "test", messageID: "msg1", state: { status: "completed" } }
+      }}});
+
       // Normal recovery timer should be scheduled (not planning timeout)
       // Wait for stall timeout (100ms)
       await vi.advanceTimersByTimeAsync(150);
@@ -2414,6 +2479,13 @@ describe("opencode-auto-continue", () => {
         sessionID: "test",
         messageID: "msg1",
         part: { id: "part2", type: "tool", name: "bash", sessionID: "test", messageID: "msg1" }
+      }}});
+
+      // Tool completes — no in-flight tool remains, stall detection resumes
+      await plugin.event({ event: { type: "message.part.updated", properties: {
+        sessionID: "test",
+        messageID: "msg1",
+        part: { id: "part2", type: "tool", name: "bash", sessionID: "test", messageID: "msg1", state: { status: "completed" } }
       }}});
 
       // Next delta should NOT match stale planBuffer

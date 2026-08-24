@@ -691,6 +691,13 @@ describe("planning state behavior", () => {
         part: { id: "part2", type: "tool", sessionID: "test", messageID: "msg1" },
       } } });
 
+      // Tool completes — no in-flight tool remains, stall detection resumes
+      await plugin.event({ event: { type: "message.part.updated", properties: {
+        sessionID: "test",
+        messageID: "msg1",
+        part: { id: "part2", type: "tool", sessionID: "test", messageID: "msg1", state: { status: "completed" } },
+      } } });
+
       // Now timer should work
       await vi.advanceTimersByTimeAsync(2000);
 

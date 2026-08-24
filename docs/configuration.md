@@ -68,6 +68,8 @@ Minimal configuration with sensible defaults:
 | `stallTimeoutMs` | `180000` | Time without activity before recovery (3 min) |
 | `busyStallTimeoutMs` | `180000` | Time without real output when session reports busy (3 min) |
 | `textOnlyStallTimeoutMs` | `180000` | Time with only text/reasoning output before stall (3 min) |
+| `toolRunGraceMs` | `600000` | While a tool call is in flight, silence is treated as legitimate work and recovery is deferred for up to this long (10 min) |
+| `respectNaturalStop` | `true` | When a turn ends with finish reason `stop` (normal completion awaiting user input), suppress nudge and review injections |
 | `toolLoopMaxRepeats` | `5` | Max consecutive same-tool calls before tool loop detection |
 | `toolLoopWindowMs` | `120000` | Window for tool loop detection (2 min) |
 | `planningTimeoutMs` | `300000` | Max time in planning state before forced recovery (5 min) |
@@ -90,7 +92,7 @@ Minimal configuration with sensible defaults:
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `reviewOnComplete` | `true` | Send review when all todos done |
+| `reviewOnComplete` | `false` | Send review when all todos done |
 | `reviewMessage` | `"..."` | Review prompt text (TDD-focused, includes {testOutput} template) |
 | `reviewWithoutTestsMessage` | `"..."` | Review prompt without test output |
 | `reviewDebounceMs` | `500` | Debounce before triggering review |

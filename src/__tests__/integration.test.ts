@@ -298,7 +298,7 @@ describe("opencode-auto-continue integration", () => {
     const plugin = await loadPlugin(
       { client: mockClient },
       {
-        reviewEnabled: true,
+        reviewOnComplete: true,
         terminalProgressEnabled: false,
         terminalTitleEnabled: false,
         statusFileEnabled: false,
