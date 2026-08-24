@@ -55,6 +55,9 @@ export async function handleMessageUpdated(
       s.lastContinueAt = 0;
       s.lastOutputAt = Date.now();
       s.lastToolExecutionAt = Date.now();
+      // New turn: any tools still marked in-flight belong to the previous,
+      // finished turn — retire them so they cannot defer recovery forever.
+      s.activeTools = {};
       nudge.resetNudge(sid);
       log('user message detected, resetting counters:', sid);
 
@@ -147,6 +150,18 @@ export async function handleMessagePartUpdated(
     } else if (partType === "tool" || partType === "file" || partType === "subtask" || partType === "step-start" || partType === "step-finish") {
       s.lastOutputLength++;
       s.lastToolExecutionAt = Date.now();
+
+      // FIX A: track in-flight tools so recovery can tell "working silently"
+      // apart from "dead". Completion/error events retire the entry.
+      if (partType === "tool" && part?.id) {
+        s.lastToolEventAt = Date.now();
+        const st = typeof part.state === "string" ? part.state : part.state?.status;
+        if (st === "completed" || st === "error") {
+          delete s.activeTools[part.id];
+        } else if (s.activeTools[part.id] === undefined) {
+          s.activeTools[part.id] = Date.now();
+        }
+      }
 
       // Track tool loop
       if (partType === "tool") {
@@ -248,6 +263,18 @@ export async function handleMessagePartUpdated(
     }
 
     // Extract actual tokens from step-finish parts
+    if (partType === "step-finish") {
+      s.lastFinishReason = part?.reason ?? "";
+      // Truncation auto-resume: length/unknown finish = output was cut off
+      // mid-turn; resume on idle instead of treating it as a natural stop.
+      if (s.lastFinishReason === "unknown" || s.lastFinishReason === "length") {
+        s.possibleTruncation = true;
+        s.truncationDetectedAt = Date.now();
+      } else if (s.lastFinishReason === "tool-calls" || s.lastFinishReason === "stop") {
+        s.possibleTruncation = false;
+      }
+    }
+
     if (partType === "step-finish" && part?.tokens) {
       const stepTokens = part.tokens;
       const totalStepTokens = (stepTokens.input || 0) + (stepTokens.output || 0) + (stepTokens.reasoning || 0);

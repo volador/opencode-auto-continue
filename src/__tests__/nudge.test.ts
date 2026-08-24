@@ -946,3 +946,77 @@ describe("nudge integration with plugin events", () => {
     });
   });
 });
+
+describe("nudge natural-stop suppression (FIX D)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function makeHarness(lastFinishReason: string, extra?: { isSubagent?: boolean; pendingQuestion?: boolean }) {
+    const { createNudgeModule } = await import('../nudge.js');
+    const { createSession } = await import('../session-state.js');
+    const sessions = new Map<string, any>();
+    const s = createSession() as any;
+    s.lastFinishReason = lastFinishReason;
+    s.hasOpenTodos = true;
+    sessions.set("test", s);
+    const prompt = vi.fn().mockResolvedValue({ data: {} });
+    const deps = {
+      config: {
+        nudgeEnabled: true,
+        nudgeIdleDelayMs: 0,
+        nudgeMaxSubmits: 3,
+        nudgeMessage: "go {pending}",
+        nudgeCooldownMs: 60000,
+        includeTodoContext: false,
+        showToasts: false,
+        todoMdPath: "",
+        respectNaturalStop: true,
+      },
+      sessions,
+      log: vi.fn(),
+      isDisposed: () => false,
+      isSubagent: extra?.isSubagent ? () => true : undefined,
+      input: {
+        directory: "/tmp",
+        client: {
+          session: {
+            status: async () => ({ data: { test: { type: "idle" } } }),
+            todo: async () => ({ data: [{ id: "t1", status: "pending" }] }),
+            prompt,
+          },
+          tui: { showToast: async () => ({}) },
+          _client: extra?.pendingQuestion
+            ? { get: async () => ({ data: [{ id: "q1", sessionID: "test", questions: [], tool: null }] }) }
+            : undefined,
+        },
+      },
+    };
+    const mod = (await import('../nudge.js')).createNudgeModule(deps as any);
+    return { injectNudge: mod.injectNudge, prompt, s };
+  }
+
+  it("skips nudge when the turn finished naturally and is waiting for user", async () => {
+    const { injectNudge, prompt } = await makeHarness("stop");
+    await injectNudge("test");
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it("still nudges when the turn did not end naturally", async () => {
+    const { injectNudge, prompt } = await makeHarness("tool-calls");
+    await injectNudge("test");
+    expect(prompt).toHaveBeenCalled();
+  });
+
+  it("skips nudge for subagent sessions", async () => {
+    const { injectNudge, prompt } = await makeHarness("tool-calls", { isSubagent: true });
+    await injectNudge("test");
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it("skips nudge while a question dialog is pending", async () => {
+    const { injectNudge, prompt } = await makeHarness("tool-calls", { pendingQuestion: true });
+    await injectNudge("test");
+    expect(prompt).not.toHaveBeenCalled();
+  });
+});

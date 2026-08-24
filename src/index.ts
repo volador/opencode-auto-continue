@@ -348,7 +348,9 @@ export const AutoForceResumePlugin: Plugin = async (input, options) => {
   }
 
   function log(...args: unknown[]) {
-    if (!config.debug) return;
+    // NODE_ENV=test: vitest runs createPlugin with the real logger and debug
+    // enabled, which would pollute the production auto-continue.log file.
+    if (!config.debug || process.env.NODE_ENV === "test") return;
     try {
       ensureLogDir();
       const timestamp = new Date().toISOString();
@@ -373,7 +375,18 @@ export const AutoForceResumePlugin: Plugin = async (input, options) => {
 
   // Forward declaration — recovery module sets the actual implementation after creation
   let recoverFn: (sessionId: string) => Promise<void> = async () => {};
+  // Late-bound so nudge/review/recovery (created below) can consult the
+  // session monitor (created later) for parent-child relationships at runtime.
+  let sessionMonitorRef: ReturnType<typeof createSessionMonitor> | null = null;
+  function isSubagent(sessionId: string): boolean {
+    return sessionMonitorRef?.isChild(sessionId) ?? false;
+  }
   function scheduleRecovery(sessionId: string, delayMs: number): void {
+    // Subagents are owned by their parent: no stall timers, no recovery.
+    if (isSubagent(sessionId)) {
+      log('subagent session, skipping recovery timer:', sessionId);
+      return;
+    }
     scheduleRecoveryWithGeneration(sessions, sessionId, delayMs, (id) => recoverFn(id), log);
   }
 
@@ -381,18 +394,19 @@ export const AutoForceResumePlugin: Plugin = async (input, options) => {
 
   const todoMdReader = createTodoMdReader({ todoMdPath: config.todoMdPath, log });
 
-  const nudge = createNudgeModule({ config, sessions, log, isDisposed: isDisposed, input, maybeHardCompact: compaction.maybeHardCompact, testRunner, todoMdReader });
+  const nudge = createNudgeModule({ config, sessions, log, isDisposed: isDisposed, input, isSubagent, maybeHardCompact: compaction.maybeHardCompact, testRunner, todoMdReader });
 
-  const review = createReviewModule({ config, sessions, log, input, isDisposed: isDisposed, writeStatusFile, isTokenLimitError: compaction.isTokenLimitError, forceCompact: compaction.forceCompact, maybeHardCompact: compaction.maybeHardCompact, testRunner });
+  const review = createReviewModule({ config, sessions, log, input, isDisposed: isDisposed, writeStatusFile, isSubagent, isTokenLimitError: compaction.isTokenLimitError, forceCompact: compaction.forceCompact, maybeHardCompact: compaction.maybeHardCompact, testRunner });
 
   const todoPoller = createTodoPoller({ config, sessions, log, isDisposed: isDisposed, input, writeStatusFile, triggerReview: review.triggerReview, maybeOpportunisticCompact: compaction.maybeOpportunisticCompact, scheduleNudge: nudge.scheduleNudge, todoMdReader });
   todoPoller.startPeriodicPoll();
 
-  const { recover } = createRecoveryModule({ config, sessions, log, input, isDisposed: isDisposed, writeStatusFile, cancelNudge: nudge.cancelNudge, scheduleRecovery, sendContinue: review.sendContinue, maybeHardCompact: compaction.maybeHardCompact, forceCompact: compaction.forceCompact });
+  const { recover } = createRecoveryModule({ config, sessions, log, input, isDisposed: isDisposed, writeStatusFile, isSubagent, cancelNudge: nudge.cancelNudge, scheduleRecovery, sendContinue: review.sendContinue, maybeHardCompact: compaction.maybeHardCompact, forceCompact: compaction.forceCompact });
   recoverFn = recover;
 
   const stopConditions = createStopConditionsModule({ config, sessions, log });
   const sessionMonitor = createSessionMonitor({ config, sessions, log, isDisposed: isDisposed, recover, checkStopConditions: stopConditions.checkStopConditions });
+  sessionMonitorRef = sessionMonitor;
   sessionMonitor.start();
 
   const ctx: HandlerContext = {

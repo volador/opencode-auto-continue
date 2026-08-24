@@ -165,6 +165,9 @@ function createSessionState(overrides?: Partial<SessionState>): SessionState {
     lastTestRunAt: 0,
     nudgeCount: 0,
     testRunInProgress: false,
+    activeTools: {},
+    lastToolEventAt: 0,
+    lastFinishReason: '',
     ...overrides,
   };
 }
@@ -208,7 +211,7 @@ describe("recovery module unit tests", () => {
     vi.useRealTimers();
   });
 
-  function createModule(config?: Partial<PluginConfig>) {
+  function createModule(config?: Partial<PluginConfig>, clientOverrides?: Record<string, unknown>, depsOverrides?: Partial<Parameters<typeof createRecoveryModule>[0]>) {
     return createRecoveryModule({
       config: { ...DEFAULT_CONFIG, ...config },
       sessions,
@@ -224,6 +227,7 @@ describe("recovery module unit tests", () => {
             summarize: mockSummarize,
           },
           tui: { showToast: mockToast },
+          ...clientOverrides,
         },
       } as any,
       isDisposed,
@@ -232,6 +236,7 @@ describe("recovery module unit tests", () => {
       scheduleRecovery: mockScheduleRecovery,
       sendContinue: mockSendContinue,
       forceCompact: mockForceCompact,
+      ...depsOverrides,
     });
   }
 
@@ -288,6 +293,169 @@ describe("recovery module unit tests", () => {
       module = createModule({ planningTimeoutMs: 5000 });
       await module.recover("test");
       expect(mockAbort).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("subagent gating & recovery context freshness (E/FIX C)", () => {
+    it("skips recovery entirely for subagent sessions", async () => {
+      createSession("test", {
+        lastProgressAt: Date.now() - 600000,
+        lastOutputAt: Date.now() - 600000,
+      });
+      mockStatus.mockResolvedValue({ data: { test: { type: "busy" } } });
+      mockAbort.mockResolvedValue({});
+      module = createModule({ autoCompact: false }, {}, { isSubagent: () => true });
+
+      await module.recover("test");
+
+      expect(mockAbort).not.toHaveBeenCalled();
+      expect(mockScheduleRecovery).not.toHaveBeenCalled();
+    });
+
+    it("does not inject stale recovery context (FIX C)", async () => {
+      mockStatus.mockResolvedValue({ data: { test: { type: "busy" } } });
+      mockAbort.mockResolvedValue({});
+      createSession("test", {
+        lastProgressAt: Date.now() - 600000,
+        lastOutputAt: Date.now() - 600000,
+        lastToolExecutionAt: Date.now() - 600000,
+        lastToolSummary: "edited Foo.php",
+        lastFileEdited: "Foo.php",
+      });
+      module = createModule({ autoCompact: false });
+
+      const promise = module.recover("test");
+      await settleTimers();
+      await promise;
+
+      const s = sessions.get("test")!;
+      expect(s.continueMessageText).not.toContain("Recovery Context");
+    });
+
+    it("injects recovery context when the tracked state is fresh", async () => {
+      mockStatus.mockResolvedValue({ data: { test: { type: "busy" } } });
+      mockAbort.mockResolvedValue({});
+      createSession("test", {
+        lastProgressAt: Date.now() - 600000,
+        lastOutputAt: Date.now() - 600000,
+        lastToolExecutionAt: Date.now() - 60000,
+        lastToolSummary: "edited Foo.php",
+        lastFileEdited: "Foo.php",
+      });
+      module = createModule({ autoCompact: false });
+
+      const promise = module.recover("test");
+      await settleTimers();
+      await promise;
+
+      const s = sessions.get("test")!;
+      expect(s.continueMessageText).toContain("Recovery Context");
+    });
+  });
+
+  describe("in-flight tool grace (FIX A)", () => {
+    it("defers recovery while a tool is in flight within the grace period", async () => {
+      const s = createSession("test", {
+        lastProgressAt: Date.now() - 600000,
+        lastOutputAt: Date.now() - 600000,
+        activeTools: { "tool-1": Date.now() - 60000 },
+      });
+      mockStatus.mockResolvedValue({ data: { test: { type: "busy" } } });
+      module = createModule({ toolRunGraceMs: 600000 });
+
+      await module.recover("test");
+
+      expect(mockAbort).not.toHaveBeenCalled();
+      expect(s.aborting).toBe(false);
+      expect(mockScheduleRecovery).toHaveBeenCalledWith("test", expect.any(Number));
+    });
+
+    it("proceeds with recovery once the in-flight tool exceeds the grace period", async () => {
+      createSession("test", {
+        lastProgressAt: Date.now() - 600000,
+        lastOutputAt: Date.now() - 600000,
+        activeTools: { "tool-1": Date.now() - 60000 },
+      });
+      mockStatus.mockResolvedValue({ data: { test: { type: "busy" } } });
+      mockAbort.mockResolvedValue({});
+      module = createModule({ toolRunGraceMs: 30000, autoCompact: false });
+
+      const promise = module.recover("test");
+      await settleTimers();
+      await promise;
+
+      expect(mockAbort).toHaveBeenCalled();
+    });
+
+    it("aborts normally when no tools are in flight and progress is stale", async () => {
+      createSession("test", {
+        lastProgressAt: Date.now() - 600000,
+        lastOutputAt: Date.now() - 600000,
+      });
+      mockStatus.mockResolvedValue({ data: { test: { type: "busy" } } });
+      mockAbort.mockResolvedValue({});
+      module = createModule({ autoCompact: false });
+
+      const promise = module.recover("test");
+      await settleTimers();
+      await promise;
+
+      expect(mockAbort).toHaveBeenCalled();
+    });
+  });
+
+  describe("pending question guard (server-truth)", () => {
+    it("skips recovery entirely when the server reports a pending question for this session", async () => {
+      const mockQuestionGet = vi.fn().mockResolvedValue({
+        data: [{ id: "q1", sessionID: "test", questions: [], tool: null }],
+      });
+      mockStatus.mockResolvedValue({ data: { test: { type: "busy" } } });
+      createSession("test");
+      module = createModule({}, { _client: { get: mockQuestionGet } });
+
+      await module.recover("test");
+
+      expect(mockQuestionGet).toHaveBeenCalledWith({ url: "/question" });
+      expect(mockAbort).not.toHaveBeenCalled();
+      expect(mockForceCompact).not.toHaveBeenCalled();
+      expect(mockScheduleRecovery).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalledWith("pending question on server, skipping recovery:", "test");
+    });
+
+    it("proceeds with recovery when the pending question belongs to another session", async () => {
+      const mockQuestionGet = vi.fn().mockResolvedValue({
+        data: [{ id: "q1", sessionID: "other-session", questions: [], tool: null }],
+      });
+      mockStatus.mockResolvedValue({ data: { test: { type: "busy" } } });
+      mockAbort.mockResolvedValue({});
+      createSession("test", {
+        lastProgressAt: Date.now() - 30000,
+        lastOutputAt: Date.now() - 30000,
+      });
+      module = createModule({ autoCompact: false }, { _client: { get: mockQuestionGet } });
+
+      const promise = module.recover("test");
+      await settleTimers();
+      await promise;
+
+      expect(mockAbort).toHaveBeenCalled();
+    });
+
+    it("fail-open: proceeds with recovery when the question query errors", async () => {
+      const mockQuestionGet = vi.fn().mockRejectedValue(new Error("boom"));
+      mockStatus.mockResolvedValue({ data: { test: { type: "busy" } } });
+      mockAbort.mockResolvedValue({});
+      createSession("test", {
+        lastProgressAt: Date.now() - 30000,
+        lastOutputAt: Date.now() - 30000,
+      });
+      module = createModule({ autoCompact: false }, { _client: { get: mockQuestionGet } });
+
+      const promise = module.recover("test");
+      await settleTimers();
+      await promise;
+
+      expect(mockAbort).toHaveBeenCalled();
     });
   });
 

@@ -30,6 +30,10 @@ export interface SessionMonitor {
   touchSession(sessionId: string): void;
   trackParentChild(parentId: string, childId: string): void;
   cleanupSession(sessionId: string): void;
+  /** True when this session is a subagent (has a tracked parent session). */
+  isChild(sessionId: string): boolean;
+  /** Child session ids of the given parent, if any. */
+  getChildren(parentId: string): string[];
   getStats(): SessionMonitorStats;
 }
 
@@ -174,6 +178,15 @@ export function createSessionMonitor(deps: SessionMonitorDeps): SessionMonitor {
     log('[SessionMonitor] tracked parent-child:', parentId, '→', childId);
   }
 
+  function isChild(sessionId: string): boolean {
+    return childParentMap.has(sessionId);
+  }
+
+  function getChildren(parentId: string): string[] {
+    const children = parentChildMap.get(parentId);
+    return children ? Array.from(children) : [];
+  }
+
   function start(): void {
     if (isDisposed()) return;
     if (orphanCheckTimer) return;
@@ -242,6 +255,8 @@ export function createSessionMonitor(deps: SessionMonitorDeps): SessionMonitor {
     touchSession,
     trackParentChild,
     cleanupSession,
+    isChild,
+    getChildren,
     getStats,
   };
 }
