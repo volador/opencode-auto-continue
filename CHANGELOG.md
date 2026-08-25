@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.21.0-voladors.6] - 2026-08-25
+
+### Fixed
+
+- **Resumed sessions used the wrong (default) model**: when the plugin auto-continued an interrupted turn, injected prompts omitted `body.model`, so OpenCode fell back to the global default instead of the model that was interrupted. The session's last-used `providerID`/`modelID` are now tracked from assistant messages and injected on all prompt sites (continue, nudge, review, custom, danger, provider-retry) via `preserveSessionModel` (default true). On prompt failure the tracked model is wiped so the existing retry path degrades to the server default.
+- **Retryable provider errors left sessions dead**: `handleSessionError` only handled aborts and token-limit errors. Errors like "Upstream request failed: Endpoint is unavailable" now auto-retry — they re-arm a short continue through the existing idle → `sendContinue` path, capped by `maxProviderErrorRetries` (default 3) — when `providerErrorRetry` is on (default true). Non-retryable errors (`ProviderAuthError`, `isRetryable === false`, 4xx except 408/429) are skipped, and the consecutive-error streak resets on real output or a user message.
+
+### Added
+
+- `preserveSessionModel` (default true), `providerErrorRetry` (default true), `maxProviderErrorRetries` (default 3) config options.
+- `session-model` helper with a messages-API fallback and a 60s negative cache for model lookup; unit tests for model tracking/fallback/degradation and provider-error classification/backoff/cap.
+
 ## [7.21.0-voladors.5] - 2026-08-24
 
 ### Changed
