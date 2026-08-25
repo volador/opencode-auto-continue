@@ -3,10 +3,12 @@ import type { SessionState } from "./session-state.js";
 import { formatMessage, shouldBlockPrompt, todoMdInstruction } from "./shared.js";
 import { safeUnref, sessionHasPendingQuestion } from "./typed-helpers.js";
 import type { TypedPluginInput } from "./types.js";
+import { resolveSessionModel, clearSessionModel, withModel } from "./session-model.js";
+import type { SessionModelRef } from "./session-model.js";
 import type { TestRunner } from "./test-runner.js";
 
 export interface ReviewDeps {
-  config: Pick<PluginConfig, "reviewMessage" | "reviewWithoutTestsMessage" | "showToasts" | "shortContinueMessage" | "reviewCooldownMs" | "todoMdPath" | "respectNaturalStop">;
+  config: Pick<PluginConfig, "reviewMessage" | "reviewWithoutTestsMessage" | "showToasts" | "shortContinueMessage" | "reviewCooldownMs" | "todoMdPath" | "respectNaturalStop" | "preserveSessionModel">;
   sessions: Map<string, SessionState>;
   log: (...args: unknown[]) => void;
   input: TypedPluginInput;
@@ -88,6 +90,7 @@ export function createReviewModule(deps: ReviewDeps) {
 
     log('triggering review for session:', sessionId);
 
+    let reviewModel: SessionModelRef | undefined;
     try {
       // Show toast if enabled
       if (config.showToasts) {
@@ -164,17 +167,18 @@ export function createReviewModule(deps: ReviewDeps) {
       }
 
       // Send review prompt
+      reviewModel = config.preserveSessionModel
+        ? await resolveSessionModel(sessionId, input, s, log)
+        : undefined;
       s.messageCount++;
       await input.client.session.prompt({
         path: { id: sessionId },
         query: { directory: input.directory || "" },
-        body: {
-          parts: [{
-            type: "text",
-            text: messageText,
-            synthetic: true,
-          }],
-        },
+        body: withModel(reviewModel, [{
+          type: "text",
+          text: messageText,
+          synthetic: true,
+        }]),
       });
 
       s.reviewCount++;
@@ -184,6 +188,12 @@ export function createReviewModule(deps: ReviewDeps) {
       // FIX 9: Reset reviewFired on failure so it can retry
       s.reviewFired = false;
       log('reviewFired reset to false for retry:', sessionId);
+      // If we attached an explicit model and the review prompt failed, drop it
+      // so a later retry degrades to the server default instead of hard-failing again.
+      if (reviewModel) {
+        clearSessionModel(s);
+        log('cleared tracked session model after review failure', sessionId);
+      }
       if (isTokenLimitError(e)) {
         log('token limit error in review, forcing compaction');
         await forceCompact(sessionId);
@@ -213,6 +223,7 @@ export function createReviewModule(deps: ReviewDeps) {
     }, CONTINUE_SAFETY_TIMEOUT_MS);
     safeUnref(continueSafetyTimer);
 
+    let usedModel: SessionModelRef | undefined;
     try {
       const rawMessageText = s.continueMessageText;
       const messageText = rawMessageText.includes('{todoMdInstruction}')
@@ -265,16 +276,17 @@ export function createReviewModule(deps: ReviewDeps) {
       }
 
       s.messageCount++;
+      usedModel = config.preserveSessionModel
+        ? await resolveSessionModel(sessionId, input, s, log)
+        : undefined;
       await input.client.session.prompt({
         path: { id: sessionId },
         query: { directory: input.directory || "" },
-        body: {
-          parts: [{
-            type: "text",
-            text: messageText,
-            synthetic: true,
-          }],
-        },
+        body: withModel(usedModel, [{
+          type: "text",
+          text: messageText,
+          synthetic: true,
+        }]),
       });
 
       // Only clear after successful send
@@ -304,6 +316,13 @@ export function createReviewModule(deps: ReviewDeps) {
       s.continueRetryCount++;
       s.lastContinueRetryAt = Date.now();
       writeStatusFile(sessionId);
+      // If we sent with an explicit model and it failed, forget it so the
+      // existing retry machinery re-resolves and falls back to the server
+      // default instead of hard-failing again on an unavailable model.
+      if (usedModel) {
+        clearSessionModel(s);
+        log('cleared tracked session model after continue failure; retry will omit model', sessionId);
+      }
 
       // Handle token limit error
       if (isTokenLimitError(e)) {
@@ -324,18 +343,20 @@ export function createReviewModule(deps: ReviewDeps) {
           } catch {
             log('status check after compaction failed, proceeding anyway');
           }
+          let retryModel: SessionModelRef | undefined;
           try {
+            retryModel = config.preserveSessionModel
+              ? await resolveSessionModel(sessionId, input, s, log)
+              : undefined;
             s.messageCount++;
             await input.client.session.prompt({
               path: { id: sessionId },
               query: { directory: input.directory || "" },
-              body: {
-                parts: [{
-                  type: "text",
-                  text: formatMessage(config.shortContinueMessage, { todoMdInstruction: todoMdInstruction(config.todoMdPath) }),
-                  synthetic: true,
-                }],
-              },
+              body: withModel(retryModel, [{
+                type: "text",
+                text: formatMessage(config.shortContinueMessage, { todoMdInstruction: todoMdInstruction(config.todoMdPath) }),
+                synthetic: true,
+              }]),
             });
             // Only clear after retry success
             s.needsContinue = false;
@@ -344,6 +365,10 @@ export function createReviewModule(deps: ReviewDeps) {
             log('retry after compaction succeeded');
           } catch (e2) {
             log('retry after compaction failed:', e2);
+            if (retryModel) {
+              clearSessionModel(s);
+              log('cleared tracked session model after compaction-retry failure', sessionId);
+            }
           }
         } else {
           log('compaction failed, giving up on this recovery');

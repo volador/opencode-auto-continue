@@ -5,12 +5,13 @@ import { createPromptGuardLogger, safeUnref, getErrorName, getResponseError, isM
 import type { TypedPluginInput } from "./types.js";
 import type { TestRunner } from "./test-runner.js";
 import type { TodoMdReader } from "./todo-md-reader.js";
+import { withModel, resolveSessionModel } from "./session-model.js";
 
 export interface NudgeDeps {
   config: Pick<PluginConfig, 
     "nudgeEnabled" | "nudgeIdleDelayMs" | "nudgeMaxSubmits" | 
     "nudgeMessage" | "nudgeCooldownMs" | "includeTodoContext" | 
-    "showToasts" | "todoMdPath" | "respectNaturalStop">;
+    "showToasts" | "todoMdPath" | "respectNaturalStop" | "preserveSessionModel">;
   sessions: Map<string, SessionState>;
   log: (...args: unknown[]) => void;
   isDisposed: () => boolean;
@@ -323,19 +324,20 @@ export function createNudgeModule(deps: NudgeDeps) {
 
     // Send it!
     log("sending nudge prompt", { sessionId, messageText });
+    const nudgeModel = (config as PluginConfig).preserveSessionModel
+      ? await resolveSessionModel(sessionId, input, sessions.get(sessionId), log)
+      : undefined;
     try {
       const promptResponse = await input.client.session.prompt({
         path: { id: sessionId },
         query: { directory: input.directory || "" },
-        body: {
-          parts: [
-            {
-              type: "text",
-              text: messageText,
-              synthetic: true,
-            },
-          ],
-        },
+        body: withModel(nudgeModel, [
+          {
+            type: "text",
+            text: messageText,
+            synthetic: true,
+          },
+        ]),
       });
 
       // Check if prompt was aborted
@@ -358,6 +360,11 @@ export function createNudgeModule(deps: NudgeDeps) {
     } catch (e: unknown) {
       const errorStr = String(e);
       const errorName = getErrorName(e);
+      if (nudgeModel) {
+        const st = sessions.get(sessionId);
+        if (st) { st.lastProviderID = ""; st.lastModelID = ""; }
+        log("cleared tracked session model after nudge failure", sessionId);
+      }
 
       // Check for MessageAbortedError via multiple paths
       const isAborted = isMessageAbortedError(e) || errorStr.includes("MessageAbortedError");

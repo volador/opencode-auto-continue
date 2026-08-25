@@ -135,6 +135,26 @@ export interface PluginConfig {
   dangerousCommandInjection: boolean;
 
   /**
+   * Session model preservation — when true, plugin-injected prompts (continue,
+   * nudge, review, custom prompt) carry the session's last-used model so an
+   * interrupted turn resumes on the model that was interrupted instead of
+   * silently falling back to the global default model.
+   * Set to false to restore upstream behavior (omit model on injections).
+   */
+  preserveSessionModel: boolean;
+
+  /**
+   * Auto-retry after retryable provider errors (e.g. "Upstream request failed:
+   * Endpoint is unavailable"). Queues a short continue via the existing idle →
+   * sendContinue path. Non-retryable errors (ProviderAuthError, isRetryable
+   * === false, 4xx other than 408/429) are never retried.
+   */
+  providerErrorRetry: boolean;
+
+  /** Max consecutive provider-error auto-retries before giving up (per stall-free streak). */
+  maxProviderErrorRetries: number;
+
+  /**
    * Config preset to use. When set, values from the preset are applied first
    * and then overridden by any explicit config values.
    *
@@ -295,6 +315,13 @@ export const DEFAULT_CONFIG: PluginConfig = {
   dangerousCommandBlocking: true,
   dangerousCommandInjection: true,
 
+  // Session model preservation — injections resume on the interrupted model
+  preserveSessionModel: true,
+
+  // Provider error auto-retry ("Upstream request failed" etc.)
+  providerErrorRetry: true,
+  maxProviderErrorRetries: 3,
+
   // Config preset — "conservative", "balanced" (default), or "aggressive"
   preset: "balanced",
 };
@@ -403,6 +430,10 @@ export function validateConfigDetailed(config: PluginConfig): ConfigValidationRe
 
   if (typeof normalized.autoAnswerQuestions !== 'boolean') addError('autoAnswerQuestions', `autoAnswerQuestions must be a boolean, got ${typeof normalized.autoAnswerQuestions}`);
   if (typeof normalized.autoAnswerSafeOnly !== 'boolean') addError('autoAnswerSafeOnly', `autoAnswerSafeOnly must be a boolean, got ${typeof normalized.autoAnswerSafeOnly}`);
+
+  if (typeof normalized.preserveSessionModel !== 'boolean') addError('preserveSessionModel', `preserveSessionModel must be a boolean, got ${typeof normalized.preserveSessionModel}`);
+  if (typeof normalized.providerErrorRetry !== 'boolean') addError('providerErrorRetry', `providerErrorRetry must be a boolean, got ${typeof normalized.providerErrorRetry}`);
+  if (normalized.maxProviderErrorRetries < 0) addError('maxProviderErrorRetries', `maxProviderErrorRetries must be >= 0, got ${normalized.maxProviderErrorRetries}`);
 
   if (normalized.todoPollIntervalMs < 0) addError('todoPollIntervalMs', `todoPollIntervalMs must be >= 0, got ${normalized.todoPollIntervalMs}`);
 
